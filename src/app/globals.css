@@ -1,26 +1,43 @@
 @import "tailwindcss";
 
+/* Cemento theme: cement grey, charcoal and burnt orange. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #efeeeb;
+  --surface: #ffffff;
+  --foreground: #26282b;
+  --line: #c4c2bc;
+  --header: #26282b;
+  --primary: #c2410c;
+  --primary-hover: #9a3412;
+  --focus: #c2410c;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface);
   --color-foreground: var(--foreground);
+  --color-line: var(--line);
+  --color-header: var(--header);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-focus: var(--focus);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #1b1c1e;
+    --surface: #27292c;
+    --foreground: #ecebe8;
+    --line: #55585d;
+    --header: #111213;
+    --focus: #fb923c;
   }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
