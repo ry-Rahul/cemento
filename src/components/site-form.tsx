@@ -1,27 +1,34 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-
-type Contact = "thekedar" | "owner";
-type PhoneField = "chowkidarPhone" | "thekedarPhone" | "ownerPhone";
-type ErrorField = "address" | PhoneField | "contact";
-type Errors = Partial<Record<ErrorField, string>>;
-
-export type SiteDetails = Record<PhoneField, string> & {
-  address: string;
-  contact: Contact;
-  photos: File[];
-};
-
-const PHONE_FIELDS: { name: PhoneField; label: string }[] = [
-  { name: "chowkidarPhone", label: "Chowkidar phone number" },
-  { name: "thekedarPhone", label: "Thekedar phone number" },
-  { name: "ownerPhone", label: "Owner phone number" },
-];
+import { saveSite } from "@/lib/save-site";
+import {
+  PEOPLE,
+  parseSiteDetails,
+  type Contact,
+  type SiteErrors,
+  type SiteField,
+  type WorkType,
+} from "@/lib/site-details";
 
 const CONTACTS: { value: Contact; label: string }[] = [
   { value: "thekedar", label: "Thekedar" },
   { value: "owner", label: "Owner" },
+];
+
+const WORK_TYPES: { value: WorkType; label: string }[] = [
+  { value: "With material", label: "With material" },
+  { value: "Thekedar labour rate", label: "Thekedar labour rate" },
+];
+
+/** Order on screen, used to focus the first field with an error. */
+const FIELD_ORDER: SiteField[] = [
+  "address",
+  ...PEOPLE.flatMap(({ id }) => [`${id}Name`, `${id}Phone`] as const),
+  "people",
+  "contact",
+  "workType",
+  "photos",
 ];
 
 const inputClass =
@@ -30,17 +37,86 @@ const inputClass =
 const menuButtonClass =
   "rounded-lg border border-line px-4 py-3.5 text-lg font-medium outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
-/** Strips spaces, dashes and a leading +91 or 0, leaving the 10-digit number. */
-function normalizePhone(value: string) {
-  return value.replace(/[\s()-]/g, "").replace(/^(?:\+91|91(?=\d{10}$)|0)/, "");
-}
-
 function FieldError({ id, message }: { id: string; message?: string }) {
   if (!message) return null;
   return (
     <p id={id} className="text-sm text-red-600 dark:text-red-400">
       {message}
     </p>
+  );
+}
+
+function TextField({
+  name,
+  label,
+  type = "text",
+  error,
+}: {
+  name: SiteField;
+  label: string;
+  type?: "text" | "tel";
+  error?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={name} className="font-medium">
+        {label}
+      </label>
+      <input
+        id={name}
+        name={name}
+        type={type}
+        autoComplete="off"
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${name}-error` : undefined}
+        className={inputClass}
+      />
+      <FieldError id={`${name}-error`} message={error} />
+    </div>
+  );
+}
+
+/** Checkboxes where ticking one unticks the other. */
+function CheckboxChoice<T extends string>({
+  name,
+  legend,
+  options,
+  value,
+  onChange,
+  error,
+}: {
+  name: SiteField;
+  legend: string;
+  options: { value: T; label: string }[];
+  value: T | null;
+  onChange: (value: T | null) => void;
+  error?: string;
+}) {
+  return (
+    <fieldset
+      aria-describedby={error ? `${name}-error` : undefined}
+      className="flex flex-col gap-1.5"
+    >
+      <legend className="mb-1.5 font-medium">{legend}</legend>
+      <div className="flex flex-wrap gap-x-6">
+        {options.map((option) => (
+          <label key={option.value} className="flex items-center gap-2 py-2">
+            <input
+              type="checkbox"
+              name={name}
+              value={option.value}
+              checked={value === option.value}
+              onChange={(event) =>
+                onChange(event.target.checked ? option.value : null)
+              }
+              className="size-5 accent-primary"
+            />
+            {option.label}
+          </label>
+        ))}
+      </div>
+      <FieldError id={`${name}-error`} message={error} />
+    </fieldset>
   );
 }
 
@@ -77,17 +153,13 @@ function PhotoPreview({
   );
 }
 
-export function SiteForm({
-  onSubmit,
-}: {
-  /** Receives the validated details. Connect this to storage to save them. */
-  onSubmit?: (details: SiteDetails) => void | Promise<void>;
-}) {
+export function SiteForm() {
   const [contact, setContact] = useState<Contact | null>(null);
+  const [workType, setWorkType] = useState<WorkType | null>(null);
   const [photos, setPhotos] = useState<{ id: string; file: File }[]>([]);
-  const [errors, setErrors] = useState<Errors>({});
+  const [errors, setErrors] = useState<SiteErrors>({});
   const [status, setStatus] = useState<{ ok: boolean; text: string }>();
-  const [submitting, setSubmitting] = useState(false);
+  const [progress, setProgress] = useState<string>();
 
   const galleryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -107,6 +179,21 @@ export function SiteForm({
     menuRef.current?.close();
   }
 
+  function clearErrors(...names: string[]) {
+    setErrors((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([name]) => !names.includes(name)),
+      ),
+    );
+  }
+
+  /** Clears a field's error as soon as it is edited. */
+  function handleChange(event: React.ChangeEvent<HTMLFormElement>) {
+    const name: string = event.target.name;
+    if (!name) return;
+    clearErrors(name, ...(/(Name|Phone)$/.test(name) ? ["people"] : []));
+  }
+
   function addPhotos(event: React.ChangeEvent<HTMLInputElement>) {
     const added = Array.from(event.target.files ?? [])
       .filter((file) => file.type.startsWith("image/"))
@@ -115,6 +202,7 @@ export function SiteForm({
         file,
       }));
     setPhotos((current) => [...current, ...added]);
+    if (added.length > 0) clearErrors("photos");
     // Lets the same photo be picked again after it is removed.
     event.target.value = "";
   }
@@ -122,72 +210,58 @@ export function SiteForm({
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const data = new FormData(form);
-    const nextErrors: Errors = {};
     setStatus(undefined);
 
-    const address = String(data.get("address") ?? "").trim();
-    if (!address) nextErrors.address = "Enter the site address.";
-
-    const phones = {} as Record<PhoneField, string>;
-    for (const { name } of PHONE_FIELDS) {
-      phones[name] = normalizePhone(String(data.get(name) ?? ""));
-      if (phones[name] && !/^[6-9]\d{9}$/.test(phones[name])) {
-        nextErrors[name] = "Enter a valid 10-digit mobile number.";
-      }
-    }
-
-    if (!contact) {
-      nextErrors.contact = "Select thekedar or owner.";
-    } else if (!phones[`${contact}Phone`]) {
-      nextErrors[`${contact}Phone`] =
-        `Enter the ${contact}'s number, since they are the main contact.`;
-    }
-
-    setErrors(nextErrors);
-    const firstError = (
-      ["address", ...PHONE_FIELDS.map(({ name }) => name), "contact"] as const
-    ).find((name) => nextErrors[name]);
-    if (firstError || !contact) {
-      form.querySelector<HTMLElement>(`[name="${firstError}"]`)?.focus();
+    const parsed = parseSiteDetails({
+      ...Object.fromEntries(new FormData(form)),
+      contact,
+      workType,
+    });
+    const errors: SiteErrors = { ...parsed.errors };
+    if (photos.length === 0) errors.photos = "Add at least one site photo.";
+    setErrors(errors);
+    if (parsed.errors || errors.photos) {
+      const firstError = FIELD_ORDER.find((name) => errors[name]);
+      const target = firstError === "people" ? "chowkidarName" : firstError;
+      form.querySelector<HTMLElement>(`[name="${target}"]`)?.focus();
       return;
     }
 
-    if (!onSubmit) {
-      setStatus({
-        ok: false,
-        text: "The details are valid, but saving isn't set up yet. Nothing was stored.",
-      });
-      return;
-    }
-
-    setSubmitting(true);
+    setProgress("Saving…");
     try {
-      await onSubmit({
-        address,
-        ...phones,
-        contact,
-        photos: photos.map(({ file }) => file),
-      });
+      await saveSite(
+        parsed.details,
+        photos.map(({ file }) => file),
+        setProgress,
+      );
       form.reset();
       setContact(null);
+      setWorkType(null);
       setPhotos([]);
       setStatus({ ok: true, text: "Site details saved." });
-    } catch {
+    } catch (error) {
       setStatus({
         ok: false,
-        text: "Couldn't save the site details. Please try again.",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Couldn't save the site details. Please try again.",
       });
     } finally {
-      setSubmitting(false);
+      setProgress(undefined);
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
+    <form
+      onSubmit={handleSubmit}
+      onChange={handleChange}
+      noValidate
+      className="flex flex-col gap-6"
+    >
       <div className="flex flex-col gap-1.5">
         <label htmlFor="address" className="font-medium">
-          Address
+          Address *
         </label>
         <textarea
           id="address"
@@ -201,54 +275,72 @@ export function SiteForm({
         <FieldError id="address-error" message={errors.address} />
       </div>
 
-      {PHONE_FIELDS.map(({ name, label }) => (
-        <div key={name} className="flex flex-col gap-1.5">
-          <label htmlFor={name} className="font-medium">
+      <div className="flex flex-col gap-1.5">
+        <p>
+          Name and phone number are required for at least one person: chowkidar,
+          thekedar or owner.
+        </p>
+        <FieldError id="people-error" message={errors.people} />
+      </div>
+
+      {PEOPLE.map(({ id, label }) => (
+        <div
+          key={id}
+          role="group"
+          aria-labelledby={`${id}-heading`}
+          className="overflow-hidden rounded-xl border border-line bg-surface"
+        >
+          <h2
+            id={`${id}-heading`}
+            className="border-b border-line border-l-4 border-l-primary px-4 py-2.5 text-lg font-semibold"
+          >
             {label}
-          </label>
-          <input
-            id={name}
-            name={name}
-            type="tel"
-            inputMode="tel"
-            autoComplete="off"
-            aria-invalid={Boolean(errors[name])}
-            aria-describedby={errors[name] ? `${name}-error` : undefined}
-            className={inputClass}
-          />
-          <FieldError id={`${name}-error`} message={errors[name]} />
+          </h2>
+          <div className="grid gap-4 p-4 sm:grid-cols-2">
+            <TextField
+              name={`${id}Name`}
+              label="Name"
+              error={errors[`${id}Name`]}
+            />
+            <TextField
+              name={`${id}Phone`}
+              label="Phone number"
+              type="tel"
+              error={errors[`${id}Phone`]}
+            />
+          </div>
         </div>
       ))}
 
-      <fieldset
-        aria-describedby={errors.contact ? "contact-error" : undefined}
-        className="flex flex-col gap-1.5"
-      >
-        <legend className="mb-1.5 font-medium">Main contact</legend>
-        <div className="flex gap-6">
-          {CONTACTS.map(({ value, label }) => (
-            <label key={value} className="flex items-center gap-2 py-2">
-              <input
-                type="checkbox"
-                name="contact"
-                value={value}
-                checked={contact === value}
-                onChange={(event) =>
-                  setContact(event.target.checked ? value : null)
-                }
-                className="size-5 accent-primary"
-              />
-              {label}
-            </label>
-          ))}
-        </div>
-        <FieldError id="contact-error" message={errors.contact} />
-      </fieldset>
+      <CheckboxChoice
+        name="contact"
+        legend="Main contact (optional)"
+        options={CONTACTS}
+        value={contact}
+        onChange={(value) => {
+          setContact(value);
+          setWorkType(null);
+        }}
+        error={errors.contact}
+      />
+
+      {contact === "thekedar" && (
+        <CheckboxChoice
+          name="workType"
+          legend="Thekedar work type"
+          options={WORK_TYPES}
+          value={workType}
+          onChange={setWorkType}
+          error={errors.workType}
+        />
+      )}
 
       <div className="flex flex-col gap-1.5">
-        <span className="font-medium">Site photos</span>
+        <span className="font-medium">Site photos *</span>
         <button
           type="button"
+          name="photos"
+          aria-describedby={errors.photos ? "photos-error" : undefined}
           onClick={choosePhotos}
           className="rounded-lg border border-dashed border-line bg-surface px-4 py-3 outline-none hover:border-focus focus-visible:ring-2 focus-visible:ring-focus"
         >
@@ -309,6 +401,7 @@ export function SiteForm({
             </button>
           </div>
         </dialog>
+        <FieldError id="photos-error" message={errors.photos} />
         {photos.length > 0 && (
           <ul className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4">
             {photos.map(({ id, file }) => (
@@ -328,10 +421,10 @@ export function SiteForm({
 
       <button
         type="submit"
-        disabled={submitting}
+        disabled={Boolean(progress)}
         className="rounded-lg bg-primary px-5 py-3 font-medium text-white outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
       >
-        {submitting ? "Saving…" : "Save site"}
+        {progress ?? "Save site"}
       </button>
 
       <p
