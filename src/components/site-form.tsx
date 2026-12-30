@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { Toast, type ToastMessage } from "@/components/toast";
 import { saveSite } from "@/lib/save-site";
 import {
   PEOPLE,
@@ -158,7 +159,7 @@ export function SiteForm() {
   const [workType, setWorkType] = useState<WorkType | null>(null);
   const [photos, setPhotos] = useState<{ id: string; file: File }[]>([]);
   const [errors, setErrors] = useState<SiteErrors>({});
-  const [status, setStatus] = useState<{ ok: boolean; text: string }>();
+  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [progress, setProgress] = useState<string>();
 
   const galleryRef = useRef<HTMLInputElement>(null);
@@ -210,7 +211,7 @@ export function SiteForm() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    setStatus(undefined);
+    setToast(null);
 
     const parsed = parseSiteDetails({
       ...Object.fromEntries(new FormData(form)),
@@ -233,15 +234,20 @@ export function SiteForm() {
         parsed.details,
         photos.map(({ file }) => file),
         setProgress,
+        (count) =>
+          setToast({
+            type: "success",
+            text: count === 1 ? "Photo uploaded." : `${count} photos uploaded.`,
+          }),
       );
       form.reset();
       setContact(null);
       setWorkType(null);
       setPhotos([]);
-      setStatus({ ok: true, text: "Site details saved." });
+      setToast({ type: "success", text: "Site details saved." });
     } catch (error) {
-      setStatus({
-        ok: false,
+      setToast({
+        type: "error",
         text:
           error instanceof Error
             ? error.message
@@ -427,16 +433,7 @@ export function SiteForm() {
         {progress ?? "Save site"}
       </button>
 
-      <p
-        role="status"
-        className={
-          status?.ok
-            ? "text-green-700 dark:text-green-400"
-            : "text-amber-700 dark:text-amber-400"
-        }
-      >
-        {status?.text}
-      </p>
+      <Toast message={toast} onClose={setToast} />
     </form>
   );
 }

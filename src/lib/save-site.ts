@@ -44,8 +44,10 @@ export async function saveSite(
   details: SiteDetails,
   photos: File[],
   onProgress: (message: string) => void,
+  onPhotosUploaded: (count: number) => void,
 ) {
   const photoLinks: string[] = [];
+  let uploaded = 0;
   for (const [index, file] of photos.entries()) {
     let link = uploadedLinks.get(file);
     if (!link) {
@@ -59,9 +61,12 @@ export async function saveSite(
       );
       link = result.link as string;
       uploadedLinks.set(file, link);
+      uploaded += 1;
     }
     photoLinks.push(link);
   }
+
+  if (uploaded > 0) onPhotosUploaded(uploaded);
 
   onProgress("Saving…");
   await post(
